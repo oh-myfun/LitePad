@@ -3484,6 +3484,8 @@ button:focus-visible {
 /* ---------- 更新键（B107：src/shell/updater.ts；B311 起钉在「左栏开关」左边） ----------
    2026-11-19 用户在三套样例里选了 InkNote 文字条：一颗随阶段变宽的胶囊 ——
    可用 / 就绪整条填 accent，下载中给「下载中 42%」+ 底部 2px 进度线。
+   2026-11-25 用户要求四态同一族：检查中 / 下载中不再是「透明无框」，改成
+   accent 淡化底 + 1px 内描边；差异留给图标（转圈 vs 静态）和进度线（无 vs 有）。
    为什么不沿用圆环：24px 的环只说得清「在下」，说不清百分比；文字条把状态摊开写。
    尺寸不再跟 24×24 那族走（已从上面的共享列表摘出），宽随文字、上限 168px；
    窗口再窄只截文字（.upd-label 走省略号），不许把后面的键顶出标题栏。 */
@@ -3562,19 +3564,28 @@ button:focus-visible {
   color: var(--accent-fg);
 }
 
+/* 检查中 / 下载中：与填色态同一颗按钮（同高、同圆角、同字阶），只是「还没到可点」。
+   用 accent 的淡化底 + 1px 内描边代替此前的全透明：全透明会把这两态从按钮族里摘出去，
+   看着像标题栏上一段孤立文字。内描边而不是 border —— border 会挤掉 1px 内宽，
+   底部进度线的左右内距跟着变。
+   两态之间的差异靠图标与进度线：检查中转圈、没有百分比；下载中静态图标 + 底线。 */
+.title-btn.upd-btn[data-phase="checking"],
+.title-btn.upd-btn[data-phase="downloading"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--titlebar-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
 /* 检查中 / 下载中没有可点的动作。⚠️ 不用原生 :disabled —— 禁用控件不派发
    mouseenter，下载中的详情面板就弹不出来；.is-disabled 同时是光标约定的白名单。 */
 .title-btn.upd-btn.is-disabled {
   cursor: default;
 }
 
+/* 悬停保持上面那层淡化底：这里压的是 `.title-btn:hover` 的灰底，别把进行中的底色洗掉。 */
 .title-btn.upd-btn.is-disabled:hover {
-  background: transparent;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--titlebar-fg);
-}
-
-.title-btn.upd-btn[data-phase="downloading"].is-disabled:hover {
-  background: transparent;
 }
 
 /* 检查中：图标转起来（文字条已经说明在查什么）；下载中不转 ——
