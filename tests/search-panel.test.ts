@@ -172,12 +172,13 @@ function report(files: unknown[], matches: number, limitHit = false): unknown {
  * 一份开着的文档：`docs` 里那条账 + `tabs` 里那份实例（离屏：`panel.view = null`）。
  * 离屏是刻意的 —— `reveal` 的落点数学在不重建布局的那一支照样走，
  * 而测试可以直接读回 `inst.state` 验它。
+ * `path` 传 null = 没存过盘的新文档（`name` 带 docId，才分得清哪一份）。
  */
-function openDoc(docId: number, path: string, text: string) {
+function openDoc(docId: number, path: string | null, text: string) {
   const doc = {
     tabId: docId,
     path,
-    name: path.slice(path.lastIndexOf("\\") + 1),
+    name: path ? path.slice(path.lastIndexOf("\\") + 1) : `未命名-${docId}`,
     encoding: "UTF-8",
     eol: "CRLF",
     baselineEncoding: "UTF-8",
@@ -555,6 +556,63 @@ describe("B389 · 结果树", () => {
     expect(ui.searchCount.textContent).toBe("未找到结果。");
     expect(ui.searchCount.classList.contains("is-bad")).toBe(true);
     expect(ui.searchResults.querySelector(".search-note"), "计数行已经说过，别再念一遍").toBeNull();
+  });
+});
+
+describe("未保存的新文档：结果能点开、替换只改内存", () => {
+  it("点命中 ⇒ 切到那份标签并选中，不弹「打开文件」对话框", async () => {
+    h.roots = [];
+    const { inst } = openDoc(5, null, "标题\naaa 在未命名里");
+    type(ui.searchInput, "aaa");
+    await settle();
+    expect(files().length).toBe(1);
+    expect(files()[0].dataset.path, "没存过盘 ⇒ 路径是空的").toBe("");
+    expect(files()[0].dataset.key, "身份不能也空着，否则多份未命名会互相顶替").toBe("untitled:5");
+
+    click(lineAt("未命名-5", 2));
+    await settle(0);
+    expect(h.opened, "未保存文档没有路径可开，绝不能走 doOpen（那会弹系统对话框）").toEqual([]);
+    expect(h.switched).toEqual([[0, 50]]);
+    const sel = inst.state.selection.main;
+    expect(inst.state.sliceDoc(sel.from, sel.to)).toBe("aaa");
+    expect(lineAt("未命名-5", 2).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("全部替换 ⇒ 只改内存，不把空路径发给 replace_in_files", async () => {
+    h.roots = [];
+    const { doc, inst } = openDoc(5, null, "aaa 与 aaa");
+    type(ui.searchInput, "aaa");
+    type(ui.searchReplaceInput, "bbb");
+    await settle();
+    click(ui.searchReplaceAll);
+    await settle(0);
+    expect(inst.state.doc.toString()).toBe("bbb 与 bbb");
+    expect(doc.dirty).toBe(true);
+    expect(h.replaced).toEqual([]);
+    expect(h.askArgs[0][0], "这一份开在标签里，确认框不该说「没开在标签里」").not.toContain(
+      "没开在标签里",
+    );
+    expect(ui.searchCount.textContent).toBe("已替换 2 处，改动 1 个文件");
+  });
+
+  it("替换这一处 / 清除这一条：按 docId 认人，不拿空路径找文件", async () => {
+    h.roots = [];
+    const { inst } = openDoc(5, null, "aaa 与 aaa");
+    type(ui.searchInput, "aaa");
+    type(ui.searchReplaceInput, "bbb");
+    await settle();
+    click(ui.searchToggleReplace);
+
+    const line = lineAt("未命名-5", 1);
+    click(line.querySelector('[data-act="replace-match"]')!);
+    await settle(0);
+    expect(inst.state.doc.toString()).toBe("bbb 与 aaa");
+
+    // 替换后重搜：剩下那一处还在；清除只动这一屏，不碰正文
+    click(lineAt("未命名-5", 1).querySelector('[data-act="dismiss-match"]')!);
+    await settle(0);
+    expect(store.getGroups()).toEqual([]);
+    expect(inst.state.doc.toString()).toBe("bbb 与 aaa");
   });
 });
 

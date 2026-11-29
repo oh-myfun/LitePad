@@ -65,6 +65,12 @@ export interface SearchQueryState {
 
 /** 结果树里的一层：一个文件 + 它的匹配行。 */
 export interface FileGroup {
+  /**
+   * 这一屏里的身份：折叠、选中、清除、替换都按它认人。
+   * 存过盘的就是 `path`；**没存过盘的新文档 `path` 全是空串**，只能用 `untitled:<docId>`
+   * —— 拿空串当身份会让它们互相顶替（点哪份都落到第一份、清除一份带走全部）。
+   */
+  key: string;
   path: string;
   /** 计数行右侧与文件行灰字用的次要路径（磁盘范围 = 相对**它自己那一根**；打开文档范围 = 完整路径） */
   rel: string;
@@ -159,8 +165,8 @@ export function getGroups(): FileGroup[] {
   return groups;
 }
 
-export function isCollapsed(path: string): boolean {
-  return collapsed.has(path);
+export function isCollapsed(key: string): boolean {
+  return collapsed.has(key);
 }
 
 export function isRunning(): boolean {
@@ -435,6 +441,7 @@ function tag(list: FileGroup[], roots: string[]): FileGroup[] {
 
 function groupOf(f: SearchFileRow, root: string | null, byPath: Map<string, number>): FileGroup {
   return {
+    key: f.path,
     path: f.path,
     rel: f.rel,
     name: f.name,
@@ -520,6 +527,20 @@ function openDocsByPath(): Map<string, number> {
  */
 export function openDocIdFor(path: string): number | null {
   return openDocsByPath().get(normPath(path)) ?? null;
+}
+
+/**
+ * 这一组**此刻**该跳/该改的那份文档（现场问标签表，不信结果里的快照）。
+ *
+ * 有路径的走 `openDocIdFor`；没存过盘的新文档不在路径表里（表里根本没有空路径这一格），
+ * 只能认快照里的 `docId`，而且还得真活着 —— 搜完之后把它关了就没有任何地方能再打开它。
+ */
+export function openDocIdIn(group: FileGroup): number | null {
+  if (group.path) return openDocIdFor(group.path);
+  if (group.docId === null) return null;
+  const doc = docs.get(group.docId);
+  if (!doc) return null;
+  return instancesOfDoc(doc.tabId).length > 0 ? doc.tabId : null;
 }
 
 /** 与 `explorer/panel.ts` 的 `normPath` 同一口径：分隔符折成 `\`、去尾、折叠大小写。 */
@@ -616,6 +637,8 @@ function scanOpenDocs(): FileGroup[] {
     }
     if (rows.length === 0) continue;
     out.push({
+      // 没存过盘的新文档没有 path，所有这类分组的 path 都是 "" ⇒ 身份必须带 docId
+      key: doc.path ?? `untitled:${doc.tabId}`,
       path: doc.path ?? "",
       rel: doc.path ?? "",
       name: doc.name,
@@ -636,17 +659,17 @@ function charLen(text: string): number {
 
 // ---------------------------------------------------------------- 折叠
 
-export function toggleFile(path: string): void {
-  if (collapsed.delete(path)) {
+export function toggleFile(key: string): void {
+  if (collapsed.delete(key)) {
     notify();
     return;
   }
-  collapsed.add(path);
+  collapsed.add(key);
   notify();
 }
 
 export function collapseAll(): void {
-  for (const g of groups) collapsed.add(g.path);
+  for (const g of groups) collapsed.add(g.key);
   notify();
 }
 
@@ -663,11 +686,11 @@ export function expandAll(): void {
  * ⚠️ `matches` 的口径是「匹配**行**数」（`SearchReport.matches` 同一句话），
  *    所以按 `rows.length` 重算与原来那一个数同义，不会把「一行里两次命中」算丢。
  */
-export function dismissFile(path: string): void {
+export function dismissFile(key: string): void {
   const before = groups.length;
-  groups = groups.filter((g) => g.path !== path);
+  groups = groups.filter((g) => g.key !== key);
   if (groups.length === before) return;
-  collapsed.delete(path);
+  collapsed.delete(key);
   matches = groups.reduce((n, g) => n + g.rows.length, 0);
   files = groups.length;
   notify();
@@ -678,10 +701,10 @@ export function dismissFile(path: string): void {
  * 一行一条（搜索报告每行只给首个命中），所以 `line + column` 足以认准。
  * 最后一条被清掉时整个文件行跟着消失 —— 空壳文件行没有意义（VS Code 同样如此）。
  */
-export function dismissMatch(path: string, line: number, column: number): void {
+export function dismissMatch(key: string, line: number, column: number): void {
   let changed = false;
   groups = groups.flatMap((g) => {
-    if (g.path !== path) return [g];
+    if (g.key !== key) return [g];
     const rows = g.rows.filter((r) => !(r.line === line && r.column === column));
     if (rows.length === g.rows.length) return [g];
     changed = true;
@@ -779,8 +802,8 @@ export function planReplace(): ReplacePlan {
  * 只给**一个文件**算替换计划（B417 结果行那颗「在文件中全部替换」）。
  * 分组口径与 `planReplace()` 共用 `planOf` —— 两份各分一遍就会各写各的（B389 那次教训）。
  */
-export function planReplaceFor(path: string): ReplacePlan | null {
-  const group = groups.find((g) => g.path === path);
+export function planReplaceFor(key: string): ReplacePlan | null {
+  const group = groups.find((g) => g.key === key);
   return group ? planOf([group]) : null;
 }
 
@@ -789,10 +812,21 @@ function planOf(list: FileGroup[]): ReplacePlan {
   const openDocs: FileGroup[] = [];
   const diskFiles: FileGroup[] = [];
   for (const g of list) {
+    // 没存过盘的新文档只可能在内存里：`path` 是空串，永远进不了路径表，
+    // 也绝不能落进磁盘那一批（那会拿空路径去读盘）。它只认快照里的 docId，
+    // 且得真活着 —— 搜完之后关掉了就无处可写，宁可这一组不算。
+    if (!g.path) {
+      if (g.docId !== null && docs.has(g.docId) && instancesOfDoc(g.docId).length > 0) {
+        openDocs.push(g);
+      }
+      continue;
+    }
     const id = byPath.get(normPath(g.path)) ?? null;
     if (id === null) diskFiles.push(g);
     else openDocs.push(g.docId === id ? g : { ...g, docId: id });
   }
-  const lines = list.reduce((n, g) => n + g.rows.length, 0);
-  return { openDocs, diskFiles, files: list.length, lines };
+  // 计数只算**真会写**的那几组：被丢掉的那份未保存结果不能算进「将替换 N 个文件」。
+  const planned = [...openDocs, ...diskFiles];
+  const lines = planned.reduce((n, g) => n + g.rows.length, 0);
+  return { openDocs, diskFiles, files: planned.length, lines };
 }

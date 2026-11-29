@@ -75,7 +75,7 @@ import {
   isCollapsed,
   isInvalid,
   onSearchChange,
-  openDocIdFor,
+  openDocIdIn,
   planReplace,
   planReplaceFor,
   runNow,
@@ -102,8 +102,8 @@ import type { SearchMatchRow } from "../ipc/api";
 /** 替换行开没开。**视图自己的状态**：它既不影响搜索结果，也不该落到设置里
  *  （VS Code 也不存 —— 那边是 `SearchWidget` 的一次性状态）。 */
 let replaceShown = false;
-/** 最后一次点过的那一行（结果树里的选中态）；按路径 + 行号认，重绘之后仍能指回同一行。 */
-let selected: { path: string; line: number } | null = null;
+/** 最后一次点过的那一行（结果树里的选中态）；按分组身份 + 行号认，重绘之后仍能指回同一行。 */
+let selected: { key: string; line: number } | null = null;
 /** 正在替换：那一发是异步的，期间把「全部替换」键压住，免得连点成两遍。 */
 let replacing = false;
 
@@ -272,7 +272,7 @@ function setReplaceShown(on: boolean): void {
 /** 全量键当前会做哪一支（一条结果都没有时算「没折着」，与大纲那颗同口径）。 */
 function allCollapsed(): boolean {
   const groups = getGroups();
-  return groups.length > 0 && groups.every((g) => isCollapsed(g.path));
+  return groups.length > 0 && groups.every((g) => isCollapsed(g.key));
 }
 
 /** 把模型里的状态搬到控件上：三档亮灭、⋯ 开合、两行 glob、计数行、非法标红。 */
@@ -424,15 +424,17 @@ function rowAction(
  */
 function fileRow(group: FileGroup): DocumentFragment {
   const frag = document.createDocumentFragment();
-  const collapsed = isCollapsed(group.path);
+  const collapsed = isCollapsed(group.key);
 
   const row = document.createElement("div");
   row.className = "search-file";
   row.tabIndex = 0;
+  // 身份走 `key`：没存过盘的新文档 path 是空串，拿它做 dataset 会让所有未命名文档互相顶替
+  row.dataset.key = group.key;
   row.dataset.path = group.path;
   row.setAttribute("role", "treeitem");
   row.setAttribute("aria-expanded", String(!collapsed));
-  row.setAttribute("aria-selected", String(selected?.path === group.path && selected.line === 0));
+  row.setAttribute("aria-selected", String(selected?.key === group.key && selected.line === 0));
   const twisty = document.createElement("span");
   twisty.className = "search-twisty";
   twisty.innerHTML = collapsed ? CODICONS.chevronRight : CODICONS.chevronDown;
@@ -456,7 +458,7 @@ function fileRow(group: FileGroup): DocumentFragment {
   }
   actions.append(rowAction("dismiss", "close", "清除此文件的结果", "从结果中清除此文件"));
   row.append(actions);
-  setTextTip(row, group.path);
+  setTextTip(row, group.path || group.name);
 
   frag.append(row);
   const kids = document.createElement("div");
@@ -481,6 +483,7 @@ function lineRow(group: FileGroup, m: SearchMatchRow): HTMLElement {
   const row = document.createElement("div");
   row.className = "search-line";
   row.tabIndex = 0;
+  row.dataset.key = group.key;
   row.dataset.path = group.path;
   row.dataset.line = String(m.line);
   row.dataset.column = String(m.column);
@@ -488,7 +491,7 @@ function lineRow(group: FileGroup, m: SearchMatchRow): HTMLElement {
   row.setAttribute("role", "treeitem");
   row.setAttribute(
     "aria-selected",
-    String(selected?.path === group.path && selected?.line === m.line),
+    String(selected?.key === group.key && selected?.line === m.line),
   );
   const num = document.createElement("span");
   num.className = "search-linenum";
@@ -511,7 +514,7 @@ function lineRow(group: FileGroup, m: SearchMatchRow): HTMLElement {
   }
   actions.append(rowAction("dismiss-match", "close", "清除这一条结果", "从结果中清除这一条"));
   row.append(num, text, actions);
-  setTextTip(row, `${group.path}:${m.line}`);
+  setTextTip(row, `${group.path || group.name}:${m.line}`);
   return row;
 }
 
@@ -524,24 +527,24 @@ function onTreeClick(e: MouseEvent): void {
     // 命中行动作键不在 `.search-file` 里面（`.search-lines` 是文件行的**兄弟**），
     // 所以两个宿主都要认 —— 只认 `.search-file` 时命中行的键会掉进「什么都没发生」。
     const host = action.closest(".search-file, .search-line") as HTMLElement | null;
-    const path = host?.dataset.path ?? "";
-    if (!path) return;
+    const key = host?.dataset.key ?? "";
+    if (!key) return;
     if (action.dataset.act === "dismiss") {
-      if (selected?.path === path) selected = null;
-      dismissFile(path);
+      if (selected?.key === key) selected = null;
+      dismissFile(key);
     } else if (action.dataset.act === "replace-file") {
-      void replaceFile(path);
+      void replaceFile(key);
     } else if (action.dataset.act === "dismiss-match") {
       const line = Number(host?.dataset.line);
       const column = Number(host?.dataset.column);
       if (!Number.isFinite(line) || !Number.isFinite(column)) return;
-      if (selected?.path === path && selected.line === line) selected = null;
-      dismissMatch(path, line, column);
+      if (selected?.key === key && selected.line === line) selected = null;
+      dismissMatch(key, line, column);
     } else if (action.dataset.act === "replace-match") {
       const line = Number(host?.dataset.line);
       const column = Number(host?.dataset.column);
       if (!Number.isFinite(line) || !Number.isFinite(column)) return;
-      void replaceMatch(path, line, column);
+      void replaceMatch(key, line, column);
     }
     return;
   }
@@ -551,9 +554,9 @@ function onTreeClick(e: MouseEvent): void {
     return;
   }
   const file = (e.target as Element).closest?.(".search-file") as HTMLElement | null;
-  if (file?.dataset.path) {
-    selected = { path: file.dataset.path, line: 0 };
-    toggleFile(file.dataset.path);
+  if (file?.dataset.key) {
+    selected = { key: file.dataset.key, line: 0 };
+    toggleFile(file.dataset.key);
   }
 }
 
@@ -565,28 +568,31 @@ function onTreeClick(e: MouseEvent): void {
  *   · `docId` 是搜索那一刻记下的。搜完之后用户可能把标签关了（对应文档 id 还在结果里），
  *     也可能把标签拖去了别的窗口（本地只剩 `panelId < 0` 的隐藏实例）。照单全收的话
  *     `instancesOfDoc` 要么空、要么拿到看不见的那份 ⇒ 点下去**一点反应都没有**。
- *     现场问一遍标签表（`openDocIdFor`），查不着就走 `doOpen`（复用 / 取回 / 新开它都管）。
+ *     现场问一遍标签表（`openDocIdIn`），查不着就走 `doOpen`（复用 / 取回 / 新开它都管）。
+ *   · **没存过盘的新文档没有路径**：它不在路径表里，`doOpen("")` 会弹系统「打开文件」
+ *     对话框。这一类只认活着的那份实例，搜完之后被关了就是无处可开，直接不动。
  *   · 同一条文档可能开在**另一个分屏格**。只 `switchTab` 不把那格设为活动，用户盯着
  *     眼前这格看，同样是「点了没反应」—— `markActivePanel` 就地同步活动格（不重建标签条）。
  */
 async function jumpToLine(el: HTMLElement): Promise<void> {
-  const path = el.dataset.path ?? "";
+  const key = el.dataset.key ?? "";
   const line = Number(el.dataset.line);
   const column = Number(el.dataset.column);
   const length = Number(el.dataset.length);
-  const group = getGroups().find((g) => g.path === path);
+  const group = getGroups().find((g) => g.key === key);
   if (!group || !Number.isFinite(line) || line < 1) return;
-  selected = { path, line };
-  let docId = openDocIdFor(path);
+  selected = { key, line };
+  let docId = openDocIdIn(group);
   if (docId !== null && visibleInstancesOfDoc(docId).length === 0) docId = null;
   if (docId === null) {
+    if (!group.path) return;
     // ⚠️ **别信 `doOpen` 的返回值**：它回的是新开那份**实例**的 tabId
     //    （`io/files.ts` 的 `doOpen` 里 `return tab.tabId`，来自 `takeInstId()`），而下面要的
     //    `visibleInstancesOfDoc` 按 `Tab.docId` 匹配 —— 两套计数器各走各的（JS 侧
     //    `core/app-state.ts` 的实例号分配、Rust 侧 `commands/mod.rs` 的分配），撞上号时是巧合，
     //    错号时就是「文件开了、没定位」，用户得再点一次。开完**现问一次表**。
-    if ((await doOpen(path)) === null) return;
-    docId = openDocIdFor(path);
+    if ((await doOpen(group.path)) === null) return;
+    docId = openDocIdIn(group);
     if (docId === null) return;
   }
   const inst = visibleInstancesOfDoc(docId)[0];
@@ -663,9 +669,9 @@ async function replaceAll(): Promise<void> {
  * 计划只含这一个文件，且走 `planReplaceFor` —— 确认框念的与写回的是同一份分组
  * （B389 那条纪律：两处各分一遍就会各写各的）。盘上那一个仍要确认：不可撤销。
  */
-async function replaceFile(path: string): Promise<void> {
+async function replaceFile(key: string): Promise<void> {
   if (!getQuery().text || replacing) return;
-  const plan = planReplaceFor(path);
+  const plan = planReplaceFor(key);
   if (!plan || plan.files === 0) return;
   const where = plan.diskFiles.length
     ? "这个文件没开在标签里：会被直接写盘，且改完不可撤销。"
@@ -689,9 +695,9 @@ async function runReplacePlan(plan: ReplacePlan): Promise<void> {
  * 直接改、随后重跑搜索 —— 不重跑就等于把已经假了的那一屏继续列着。
  * 盘上那一份同样直接写（不可撤销），与「在文件中全部替换」同一档风险。
  */
-async function replaceMatch(path: string, line: number, column: number): Promise<void> {
+async function replaceMatch(key: string, line: number, column: number): Promise<void> {
   const q = getQuery();
-  const group = getGroups().find((g) => g.path === path);
+  const group = getGroups().find((g) => g.key === key);
   if (!q.text || !group || replacing) return;
   const target: MatchTarget = { line, column };
   await runReplace(() => replaceSingleMatch(group, target, q));

@@ -411,6 +411,52 @@ describe("B389 · 折叠态与替换计划", () => {
   });
 });
 
+describe("未保存的新文档：结果按 docId 认人，不拿空路径当身份", () => {
+  it("两份未命名各有命中：key 互不相同，替换计划全算内存批", async () => {
+    h.roots = [];
+    openDoc(3, null, "aaa 第一份");
+    openDoc(4, null, "aaa 第二份");
+    store.setQuery({ text: "aaa" });
+    await vi.advanceTimersByTimeAsync(300);
+    const gs = store.getGroups();
+    expect(
+      gs.map((g) => g.path),
+      "两份都没有路径",
+    ).toEqual(["", ""]);
+    expect(new Set(gs.map((g) => g.key)).size, "path 相同 ≠ 同一份，key 必须分得开").toBe(2);
+    const plan = store.planReplace();
+    expect(plan.diskFiles, "空路径绝不能下盘").toEqual([]);
+    expect(plan.openDocs.map((g) => g.docId)).toEqual([3, 4]);
+    expect(plan).toMatchObject({ files: 2, lines: 2 });
+  });
+
+  it("清除一份未命名文档只清它自己，折叠态也各记各的", async () => {
+    h.roots = [];
+    openDoc(3, null, "aaa 第一份");
+    openDoc(4, null, "aaa 第二份");
+    store.setQuery({ text: "aaa" });
+    await vi.advanceTimersByTimeAsync(300);
+    const [a, b] = store.getGroups();
+    store.toggleFile(a.key);
+    expect(store.isCollapsed(a.key)).toBe(true);
+    expect(store.isCollapsed(b.key), "折叠按 key 记，不串到另一份").toBe(false);
+    store.dismissFile(a.key);
+    expect(store.getGroups().map((g) => g.key)).toEqual([b.key]);
+  });
+
+  it("搜完之后把未命名文档关了 ⇒ 既不算内存批，也不落盘", async () => {
+    h.roots = [];
+    openDoc(3, null, "aaa");
+    store.setQuery({ text: "aaa" });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(store.getGroups().length).toBe(1);
+    docs.delete(3);
+    h.instances.delete(3);
+    const plan = store.planReplace();
+    expect(plan).toMatchObject({ openDocs: [], diskFiles: [], files: 0, lines: 0 });
+  });
+});
+
 describe("B424 · 多根扇出与按根分节", () => {
   /** 每根一份回包（假实现按 `root` 取，取不到用 `h.report`）。 */
   function perRoot(entries: Record<string, unknown[]>): void {

@@ -20,7 +20,7 @@ import { isDirtyVsBaseline } from "../doc-model";
 import { freshTextOfDoc, renderPanelTabs } from "../tabs";
 import { replaceInFiles, type ReplaceItem } from "../ipc/api";
 import { refreshTitle } from "../ui";
-import { openDocIdFor, type FileGroup, type ReplacePlan, type SearchQueryState } from "./store";
+import { openDocIdIn, type FileGroup, type ReplacePlan, type SearchQueryState } from "./store";
 
 export interface ReplaceOutcome {
   /** 改动过的文件数（内存 + 盘两批一起算） */
@@ -188,7 +188,7 @@ export async function replaceSingleMatch(
   if (!query) {
     return { files: 0, occurrences: 0, errors: ["搜索内容无效（正则语法错误？）"] };
   }
-  const docId = openDocIdFor(group.path);
+  const docId = openDocIdIn(group);
   const doc = docId === null ? undefined : docs.get(docId);
   const insts = doc ? instancesOfDoc(doc.tabId) : [];
   if (doc && insts.length > 0) {
@@ -207,6 +207,11 @@ export async function replaceSingleMatch(
       : q.replaceText;
     applyChangesToDoc(doc, insts, [{ ...hit, insert }]);
     return { files: 1, occurrences: 1, errors: [] };
+  }
+  // 没存过盘的新文档：`path` 是空串，磁盘那一支拿它读盘只会报「读不了 ：…」。
+  // 内存里那份已经不在了 ⇒ 没有任何地方能再写，直接说清楚。
+  if (!group.path) {
+    return { files: 0, occurrences: 0, errors: [`${group.name}：那份未保存的文档已经不在了`] };
   }
   const rep = await replaceInFiles([
     {
