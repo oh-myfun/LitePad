@@ -1,17 +1,21 @@
 # LitePad GitHub Release 工作流
-# 触发：① 推送 v* tag（本地由 scripts/release.sh 创建）
-#       ② 手动派发（workflow_dispatch）—— 用于重跑失败的任务，或对已有 tag 补发
+# 触发：① 推送 vX.Y.0（minor）tag —— 本地由 scripts/release.sh 创建；
+#          补丁 tag（vX.Y.Z, Z≠0）不触发，见下方 tags 过滤与首步校验。
+#       ② 手动派发（workflow_dispatch）—— 用于重跑失败的任务，或对已有 tag 补发；
+#          同样只接受 vX.Y.0。
 # 流程：Windows runner（MSVC 工具链，与本地一致）→ tsc/vite → tauri build → NSIS → GitHub Release
 name: Release
 
 on:
   push:
     tags:
-      - "v*"
+      # GitHub 的 tag 过滤只支持 glob，不支持正则：这里先挡掉明显的补丁 tag。
+      # 精确的 x.y.0 校验由 job 首步完成（glob 的 * 也能跨点匹配）。
+      - "v*.*.0"
   workflow_dispatch:
     inputs:
       tag:
-        description: "要发布/重跑的 tag（如 v0.2.0）。留空则用触发时的 ref"
+        description: "要发布/重跑的 minor tag（vX.Y.0，如 v0.2.0）。留空则用触发时的 ref"
         required: false
         type: string
 
@@ -22,6 +26,18 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
+      # 发布口径：只有 minor 版本（vX.Y.0）出 Release。补丁 tag 即使被手动派发
+      # 或绕过 glob 触发，也在这一步失败，不进入构建。
+      - name: Verify minor version tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.0$ ]]; then
+            echo "::error::只有 minor 版本（vX.Y.0）才发布；当前 tag：$TAG"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           # tag 推送时 ref 就是该 tag；手动派发时按输入 checkout，保证补发的是指定版本
