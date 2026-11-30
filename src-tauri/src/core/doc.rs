@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::codec::Encoding;
+use super::codec::{self, Encoding};
 use super::eol::Eol;
 
 // ---------------------------------------------------------------- 大文件分级（M4）
@@ -80,8 +80,14 @@ pub fn size_class_hint(class: SizeClass) -> &'static str {
 }
 
 /// 前 8 KB 内出现 NUL 基本可以判定为二进制。
+///
+/// UTF-16 文本例外：它的 ASCII 半边天然是 0x00，必须先看编码信号再按 NUL
+/// 定罪，否则应用自己写出的 UTF-16 文件重开时会被拒成「二进制」。
 pub fn is_probably_binary(bytes: &[u8]) -> bool {
     let end = bytes.len().min(8192);
+    if codec::looks_like_utf16(&bytes[..end]) {
+        return false;
+    }
     bytes[..end].contains(&0u8)
 }
 
@@ -96,6 +102,40 @@ pub fn is_readonly(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UTF-16 文本的 ASCII 半边天然是 NUL：二进制闸门若不先看编码信号，
+    /// 应用自己写出的 UTF-16 文件重开时会被拒成「二进制」。
+    /// 反向验证：拿掉 `looks_like_utf16` 让路后，本条必须变红。
+    #[test]
+    fn utf16_text_is_not_binary() {
+        for enc in [
+            Encoding::Utf16Le,
+            Encoding::Utf16Be,
+            Encoding::Utf16LeNoBom,
+            Encoding::Utf16BeNoBom,
+        ] {
+            let (bytes, replaced) = codec::encode("hello\r\nworld", enc);
+            assert_eq!(replaced, 0);
+            assert!(
+                bytes.contains(&0u8),
+                "{} 样本必须含 NUL，否则测不到闸门",
+                enc.label()
+            );
+            assert!(
+                !is_probably_binary(&bytes),
+                "{} 被误判为二进制",
+                enc.label()
+            );
+        }
+    }
+
+    /// 让路只认 UTF-16 信号：真正的二进制仍然要挡住。
+    /// 全零在两半都有 NUL，不满足「单边成对 NUL」启发式；PNG 头同理。
+    #[test]
+    fn binary_without_utf16_signal_is_still_rejected() {
+        assert!(is_probably_binary(&[0u8; 16]));
+        assert!(is_probably_binary(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"));
+    }
 
     /// M4：阈值边界必须精确——差一个字节就换档，容易写出 off-by-one。
     #[test]

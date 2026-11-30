@@ -533,6 +533,18 @@ fn sniff_utf16_without_bom(bytes: &[u8]) -> Option<Encoding> {
     None
 }
 
+/// 给定字节里是否带 UTF-16 信号：BOM，或无 BOM 的成对 NUL 分布。
+///
+/// 与 `detect` 的 ①② 步同源，供二进制闸门在按 NUL 拒绝前先让路：UTF-16
+/// 文本的 ASCII 半边天然是 0x00，否则应用自己写出的 UTF-16 文件会当场
+/// 被拒成「二进制」。调用方只需传自己的探测窗口。
+pub fn looks_like_utf16(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return true;
+    }
+    sniff_utf16_without_bom(bytes).is_some()
+}
+
 /// chardetng 的猜测结果（`encoding_rs::Encoding::name()`）→ 内部编码。
 ///
 /// ⚠️ **别手写一张「WHATWG 名 → 枚举」的对照表**（B215 的教训）：chardetng 返回
