@@ -298,14 +298,18 @@ export function moveGroupToPanel(
   disposePanel(srcId);
 }
 
-/** 取文档当前最新文本：优先回写活动实例的视图快照，否则任一实例快照。 */
-export function duplicateTabToPanel(tabId: number, hostPanelId: number): void {
+/**
+ * 把 tabId 的当前正文 / 视图态复制成 hostPanelId 里的一个**新实例**并挂上标签条。
+ * 不重建布局、不切活动面板 —— 摆位交给落点方决定；`duplicateTabToPanel` 与文件拖入
+ * 共用这一份「同源实例」的取材口径，别各写一套。
+ */
+export function cloneTabIntoPanel(tabId: number, hostPanelId: number): number | null {
   const src = tabs.get(tabId);
   const doc = src ? docs.get(src.docId) : undefined;
   const host = getPanel(hostPanelId);
-  if (!src || !doc || !host) return;
+  if (!src || !doc || !host) return null;
   const text = freshTextOfDoc(doc);
-  if (text === null) return;
+  if (text === null) return null;
   const inst = makeInstance(doc, hostPanelId, text);
   inst.viewMode = src.viewMode;
   // B303：副本的位置由**源当下可见侧**直接种下去，不再指望重建时那次「跟随共享 v」——
@@ -318,10 +322,18 @@ export function duplicateTabToPanel(tabId: number, hostPanelId: number): void {
   const sel = src.state.selection.main;
   inst.state = inst.state.update({ selection: { anchor: sel.anchor, head: sel.head } }).state;
   attachTabToPanel(inst, host);
+  return inst.tabId;
+}
+
+/** 同源复制一张标签到指定面板（复制即切换过去）。 */
+export function duplicateTabToPanel(tabId: number, hostPanelId: number): number | null {
+  const copyId = cloneTabIntoPanel(tabId, hostPanelId);
+  if (copyId === null) return null;
   setActivePanelId(hostPanelId);
   rebuildLayout();
   refreshAll();
   scheduleSessionSave();
+  return copyId;
 }
 
 /** 同源复制到视觉相邻面板（左右分屏对照源码/预览的快捷入口）。 */

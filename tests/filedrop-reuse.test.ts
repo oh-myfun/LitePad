@@ -319,3 +319,42 @@ describe("B309 文件落到标签条：插进竖线那一格，别分屏", () =>
     expect(panelEls().length).toBe(2);
   });
 });
+
+describe("B131 · 脏文档拖到另一面板：未保存状态与正文都得跟着走", () => {
+  beforeAll(async () => {
+    await import("../src/main");
+    await wait(30);
+  });
+
+  it("先改后拖 ⇒ 两面板都显示带修改的正文，文档仍然标脏", async () => {
+    // 新开一份 e.md（此前没开过），改一行制造未保存修改
+    dropFiles(["e.md"], 100, 100); // 面板0 中央
+    await wait(120);
+    const { docs } = await import("../src/core/app-state");
+    const doc = [...docs.values()].find((d) => d.name === "e.md");
+    expect(doc, "e.md 应已注册为文档").toBeTruthy();
+
+    const view = EditorView.findFromDOM(panelEls()[0].querySelector(".cm-editor") as HTMLElement);
+    expect(view, "面板0 应显示 e.md 的编辑器").toBeTruthy();
+    view!.dispatch({ changes: { from: 0, insert: "EDIT-" } });
+    await wait(60);
+    expect(docs.get(doc!.tabId)?.dirty, "编辑后应标脏").toBe(true);
+
+    // 面板1 此刻的活动文档是 d.md（Markdown）—— 落到 .md 上会弹「打开 / 插入路径」菜单，
+    // 先点回非 Markdown 的 a.txt 标签，让这发落点直接走打开路径。
+    const aTab = Array.from(panelEls()[1].querySelectorAll(".tab")).find((el) =>
+      el.textContent?.includes("a.txt"),
+    ) as HTMLElement | undefined;
+    expect(aTab, "面板1 应有 a.txt 标签").toBeTruthy();
+    aTab!.click();
+    await wait(60);
+    const before = allTabCount();
+    dropFiles(["e.md"], 310, 100); // 面板1 中央
+    await wait(150);
+
+    expect(allTabCount(), "落点不同应复制同源实例").toBe(before + 1);
+    expect(docs.get(doc!.tabId)?.dirty, "拖放不能把脏标记抹掉").toBe(true);
+    expect(shownFirstLineOf(0), "原实例保留未保存修改").toContain("EDIT-");
+    expect(shownFirstLineOf(1), "新实例必须来自当前正文而不是磁盘").toContain("EDIT-");
+  });
+});

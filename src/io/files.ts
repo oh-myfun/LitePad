@@ -76,6 +76,7 @@ import { noteOpened } from "../recents/store";
 import { showSaveConflictDialog } from "../shell/conflictdialog";
 import {
   applyPanelMode,
+  cloneTabIntoPanel,
   freshTextOfDoc,
   moveTabToStrip,
   pinPreviewTab,
@@ -302,6 +303,22 @@ async function doOpen(
         scheduleSessionSave();
         showMessage(`${file.name} 已从另一个窗口取回`);
         return inst.tabId;
+      }
+      // 落点面板里没有它（也没挂在别的窗口）：用**当前正文**在落点复制一份同源实例。
+      // 绝不能在这里重读磁盘重建 Doc —— 那会把脏标记 / 基线换掉，原实例的未保存
+      // 修改从账面上消失，两个实例还会共用一条对不上的文档记录（这正是 B131 的旧实现）。
+      if (targetPanelId !== undefined && inst && instPanel) {
+        const host = getPanel(targetPanelId);
+        const copyId = host ? cloneTabIntoPanel(inst.tabId, host.panelId) : null;
+        if (host && copyId !== null) {
+          if (host.panelId !== activePanelId) markActivePanel(host.panelId);
+          switchTab(host.panelId, copyId);
+          refreshAll();
+          scheduleSessionSave();
+          getPanel(host.panelId)?.view?.focus();
+          showMessage(`${file.name} 已在另一个面板打开`);
+          return copyId;
+        }
       }
     }
 

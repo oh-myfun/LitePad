@@ -654,7 +654,7 @@ describe("滚动位置随会话进出（B302）", () => {
 
   it("副本的位置是与开关无关的显式种子（生产与宿主同形，B259 不许因为加了闸而退化成顶部）", () => {
     for (const [label, src, header] of [
-      ["生产 duplicateTabToPanel", split, "export function duplicateTabToPanel("],
+      ["生产 cloneTabIntoPanel", split, "export function cloneTabIntoPanel("],
       ["宿主 duplicateTab 镜像", host, "duplicateTab(panelId, index)"],
     ] as const) {
       const b = bodyOf(src, header);
@@ -663,6 +663,8 @@ describe("滚动位置随会话进出（B302）", () => {
       // 种子必须排在把这张挂上去之前落好：`mountView` 读的就是它。
       expect(b.indexOf("inst.scrollV = srcLive"), label).toBeGreaterThanOrEqual(0);
     }
+    // 复制标签必须走这份种子，别绕开它另建一份
+    expect(bodyOf(split, "export function duplicateTabToPanel(")).toContain("cloneTabIntoPanel(");
   });
 });
 
